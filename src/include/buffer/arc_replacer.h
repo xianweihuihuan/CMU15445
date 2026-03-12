@@ -26,14 +26,18 @@ namespace bustub {
 
 enum class AccessType { Unknown = 0, Lookup, Scan, Index };
 
+// 节点所在位置
 enum class ArcStatus { MRU, MFU, MRU_GHOST, MFU_GHOST };
 
 // TODO(student): You can modify or remove this struct as you like.
+// 描述帧的状态
 struct FrameStatus {
-  page_id_t page_id_;
-  frame_id_t frame_id_;
-  bool evictable_;
-  ArcStatus arc_status_;
+  page_id_t page_id_; //页id
+  frame_id_t frame_id_; //帧id
+  bool evictable_; //是否可以被换出
+  std::list<frame_id_t>::iterator frame_idx_; //帧索引
+  std::list<page_id_t>::iterator ghost_page_idx_; // 幽灵索引
+  ArcStatus arc_status_; // arc状态
   FrameStatus(page_id_t pid, frame_id_t fid, bool ev, ArcStatus st)
       : page_id_(pid), frame_id_(fid), evictable_(ev), arc_status_(st) {}
 };
@@ -53,19 +57,23 @@ class ArcReplacer {
    * @brief Destroys the LRUReplacer.
    */
   ~ArcReplacer() = default;
-
+  // 获得一个可以被换出的帧id
   auto Evict() -> std::optional<frame_id_t>;
+  // 更新帧的状态
   void RecordAccess(frame_id_t frame_id, page_id_t page_id, AccessType access_type = AccessType::Unknown);
+  //设置是否可以被换出
   void SetEvictable(frame_id_t frame_id, bool set_evictable);
+  // 删除对应帧的记录
   void Remove(frame_id_t frame_id);
+  //获取可被换出的帧的数量
   auto Size() -> size_t;
 
  private:
   // TODO(student): implement me! You can replace or remove these member variables as you like.
-  std::list<frame_id_t> mru_;
-  std::list<frame_id_t> mfu_;
-  std::list<page_id_t> mru_ghost_;
-  std::list<page_id_t> mfu_ghost_;
+  std::list<frame_id_t> mru_;  //最近数据
+  std::list<frame_id_t> mfu_;  //最近数据幽灵
+  std::list<page_id_t> mru_ghost_; //热点数据
+  std::list<page_id_t> mfu_ghost_; //热点数据幽灵
 
   /* record entries in mru_ and mfu_
    * this uses frame_id_t to guarantee no duplicate records for the same
