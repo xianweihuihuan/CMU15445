@@ -18,8 +18,8 @@
 namespace bustub {
 
 DiskScheduler::DiskScheduler(DiskManager *disk_manager) : disk_manager_(disk_manager) {
-  UNIMPLEMENTED("TODO(P1): Add implementation.");
-  // Spawn the background thread
+  // UNIMPLEMENTED("TODO(P1): Add implementation.");
+  //  Spawn the background thread
   background_thread_.emplace([&] { StartWorkerThread(); });
 }
 
@@ -32,22 +32,36 @@ DiskScheduler::~DiskScheduler() {
 }
 
 /**
- * TODO(P1): Add implementation
+ * TODO(P1)：补充实现
  *
- * @brief Schedules a request for the DiskManager to execute.
+ * @brief 调度一个请求，使 DiskManager 执行该请求。
  *
- * @param requests The requests to be scheduled.
+ * @param requests 需要被调度的请求。
  */
-void DiskScheduler::Schedule(std::vector<DiskRequest> &requests) {}
+void DiskScheduler::Schedule(std::vector<DiskRequest> &requests) {
+  for (auto &i : requests) {
+    request_queue_.Put(std::move(i));
+  }
+}
 
 /**
- * TODO(P1): Add implementation
+ * TODO(P1)：补充实现
  *
- * @brief Background worker thread function that processes scheduled requests.
+ * @brief 后台工作线程的函数，用于处理已经调度的请求。
  *
- * The background thread needs to process requests while the DiskScheduler exists, i.e., this function should not
- * return until ~DiskScheduler() is called. At that point you need to make sure that the function does return.
+ * 只要 DiskScheduler 存在，后台线程就需要持续处理请求。也就是说，
+ * 该函数在 ~DiskScheduler() 被调用之前不应返回。析构时需要确保该函数能够正常退出。
  */
-void DiskScheduler::StartWorkerThread() {}
+void DiskScheduler::StartWorkerThread() {
+  std::optional<DiskRequest> dreq;
+  while ((dreq = request_queue_.Get()) != std::nullopt) {
+    if (dreq->is_write_) {
+      disk_manager_->WritePage(dreq->page_id_, dreq->data_);
+    } else {
+      disk_manager_->ReadPage(dreq->page_id_, dreq->data_);
+    }
+    dreq->callback_.set_value(true);
+  }
+}
 
 }  // namespace bustub

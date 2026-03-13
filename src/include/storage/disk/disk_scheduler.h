@@ -23,32 +23,32 @@
 namespace bustub {
 
 /**
- * @brief Represents a Write or Read request for the DiskManager to execute.
+ * @brief 表示一个供 DiskManager 执行的写请求或读请求。
  */
 struct DiskRequest {
-  /** Flag indicating whether the request is a write or a read. */
+  /** 用于指示该请求是写请求还是读请求的标志位。 */
   bool is_write_;
 
   /**
-   *  Pointer to the start of the memory location where a page is either:
-   *   1. being read into from disk (on a read).
-   *   2. being written out to disk (on a write).
+   * 指向内存区域起始位置的指针，该内存用于存放一个页（page），可能处于以下两种情况之一：
+   *  1. 在读操作时：从磁盘读取数据并写入到这块内存中。
+   *  2. 在写操作时：将这块内存中的数据写出到磁盘。
    */
   char *data_;
 
   /** ID of the page being read from / written to disk. */
   page_id_t page_id_;
 
-  /** Callback used to signal to the request issuer when the request has been completed. */
+  /** 用于在请求完成时通知请求发起者的回调函数。 */
   std::promise<bool> callback_;
 };
 
 /**
- * @brief The DiskScheduler schedules disk read and write operations.
+ * @brief DiskScheduler 用于调度磁盘的读写操作。
  *
- * A request is scheduled by calling DiskScheduler::Schedule() with an appropriate DiskRequest object. The scheduler
- * maintains a background worker thread that processes the scheduled requests using the disk manager. The background
- * thread is created in the DiskScheduler constructor and joined in its destructor.
+ * 通过调用 DiskScheduler::Schedule() 并传入一个合适的 DiskRequest 对象来调度一个请求。
+ * 调度器维护了一个后台工作线程，该线程会使用 DiskManager 处理已经被调度的请求。
+ * 这个后台线程在 DiskScheduler 的构造函数中创建，并在其析构函数中被 join（等待结束）。
  */
 class DiskScheduler {
  public:
@@ -62,19 +62,19 @@ class DiskScheduler {
   using DiskSchedulerPromise = std::promise<bool>;
 
   /**
-   * @brief Create a Promise object. If you want to implement your own version of promise, you can change this function
-   * so that our test cases can use your promise implementation.
+   * @brief 创建一个 Promise 对象。如果你想实现自己的 promise 版本，
+   * 可以修改这个函数，使我们的测试用例能够使用你实现的 promise。
    *
    * @return std::promise<bool>
    */
   auto CreatePromise() -> DiskSchedulerPromise { return {}; };
 
   /**
-   * @brief Deallocates a page on disk.
+   * @brief 在磁盘上释放一个页面（page）。
    *
-   * Note: You should look at the documentation for `DeletePage` in `BufferPoolManager` before using this method.
+   * 注意：在使用该方法之前，你应该先查看 BufferPoolManager 中 `DeletePage` 的相关文档。
    *
-   * @param page_id The page ID of the page to deallocate from disk.
+   * @param page_id 需要从磁盘释放的页面的 page ID。
    */
   void DeallocatePage(page_id_t page_id) { disk_manager_->DeletePage(page_id); }
 
