@@ -48,7 +48,9 @@ ArcReplacer::ArcReplacer(size_t num_frames) : replacer_size_(num_frames) {}
  */
 auto ArcReplacer::Evict() -> std::optional<frame_id_t> {
   std::scoped_lock<std::mutex> lock(latch_);
-  if (curr_size_ == 0) return std::nullopt;
+  if (curr_size_ == 0) {
+    return std::nullopt;
+  }
 
   auto try_evict_from = [&](std::list<frame_id_t> &list, bool to_mru_ghost) -> std::optional<frame_id_t> {
     for (auto it = list.rbegin(); it != list.rend(); ++it) {
@@ -80,11 +82,15 @@ auto ArcReplacer::Evict() -> std::optional<frame_id_t> {
   // 2. 按照 ARC 优先级策略执行
   std::optional<frame_id_t> victim;
   if (mru_.size() >= mru_target_size_) {
-    victim = try_evict_from(mru_, true);                // 优先踢 MRU
-    if (!victim) victim = try_evict_from(mfu_, false);  // 找不到再踢 MFU
+    victim = try_evict_from(mru_, true);  // 优先踢 MRU
+    if (!victim) {
+      victim = try_evict_from(mfu_, false);  // 找不到再踢 MFU
+    }
   } else {
-    victim = try_evict_from(mfu_, false);              // 优先踢 MFU
-    if (!victim) victim = try_evict_from(mru_, true);  // 找不到再踢 MRU
+    victim = try_evict_from(mfu_, false);  // 优先踢 MFU
+    if (!victim) {
+      victim = try_evict_from(mru_, true);  // 找不到再踢 MRU
+    }
   }
   return victim;
 }
