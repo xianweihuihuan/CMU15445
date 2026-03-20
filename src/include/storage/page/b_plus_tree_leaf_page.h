@@ -29,16 +29,14 @@ namespace bustub {
    (sizeof(KeyType) + sizeof(ValueType)))  // NOLINT
 
 /**
- * Store indexed key and record id(record id = page id combined with slot id,
- * see include/common/rid.h for detailed implementation) together within leaf
- * page. Only support unique key.
+ * 在叶子页中存储索引键和记录 ID（record id = 页面 ID 与槽位 ID 组合，
+ * 具体实现见 include/common/rid.h）。仅支持唯一键。
  *
- * Leaf pages also contain a fixed buffer of "tombstone" indexes for entries
- * that have been deleted.
+ * 叶子页还包含一个固定大小的“墓碑”（tombstone）缓冲区，用于存放已删除条目的索引。
  *
- * Leaf page format (keys are stored in order, tomb order is up to you):
+ * 叶子页格式（键按顺序存储，墓碑顺序由你决定）：
  *  --------------------
- * | HEADER | TOMB_SIZE | (where TOMB_SIZE is num_tombstones_)
+ * | HEADER | TOMB_SIZE | （TOMB_SIZE 表示 num_tombstones_）
  *  --------------------
  *  -----------------------------------
  * | TOMB(0) | TOMB(1) | ... | TOMB(k) |
@@ -50,7 +48,7 @@ namespace bustub {
  * | RID(1) | RID(2) | ... | RID(n) |
  *  ---------------------------------
  *
- *  Header format (size in byte, 16 bytes in total):
+ *  头部格式（单位：字节，总共 16 字节）：
  *  -----------------------------------------------
  * | PageType (4) | CurrentSize (4) | MaxSize (4) |
  *  -----------------------------------------------
@@ -73,10 +71,24 @@ class BPlusTreeLeafPage : public BPlusTreePage {
   auto GetNextPageId() const -> page_id_t;
   void SetNextPageId(page_id_t next_page_id);
   auto KeyAt(int index) const -> KeyType;
+  void SetKeyAt(int index, const KeyType &key);
 
+  auto ValueAt(int index) const -> ValueType;
+  void SetValueAt(int index, const ValueType &value);
+
+  auto KeyIndex(const KeyType &key, const KeyComparator &cmp) const -> int;
+
+  auto IsInTombstones(int index) const -> bool;
+
+  void RemoveTombstone(int index);
+
+  void ShiftTombstonesForInsert(int insert_idx);
+
+  void AddTombstone(int index);
+
+  void ClearInvalidTombstones();
   /**
-   * @brief for test only return a string representing all keys in
-   * this leaf page formatted as "(tombkey1, tombkey2, ...|key1,key2,key3,...)"
+   * @brief 仅用于测试，返回表示该叶子页中所有键的字符串，格式为 "(tombkey1, tombkey2, ...|key1,key2,key3,...)"
    *
    * @return std::string
    */
@@ -112,9 +124,9 @@ class BPlusTreeLeafPage : public BPlusTreePage {
  private:
   page_id_t next_page_id_;
   size_t num_tombstones_;
-  // Fixed-size tombstone buffer (indexes into key_array_ / rid_array_).
+  // 固定大小的墓碑缓冲区（索引指向 key_array_ / rid_array_）
   size_t tombstones_[LEAF_PAGE_TOMB_CNT];
-  // Array members for page data.
+  // 页面数据的数组成员
   KeyType key_array_[LEAF_PAGE_SLOT_CNT];
   ValueType rid_array_[LEAF_PAGE_SLOT_CNT];
   // (Spring 2025) Feel free to add more fields and helper functions below if needed
