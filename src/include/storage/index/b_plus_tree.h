@@ -13,12 +13,12 @@
 /**
  * b_plus_tree.h
  *
- * Implementation of simple b+ tree data structure where internal pages direct
- * the search and leaf pages contain actual data.
- * (1) We only support unique key
- * (2) support insert & remove
- * (3) The structure should shrink and grow dynamically
- * (4) Implement index iterator for range scan
+ * 简单 B+ 树数据结构的实现，其中内部页用于引导查找，
+ * 叶子页存储实际数据。
+ * (1) 仅支持唯一键
+ * (2) 支持插入和删除操作
+ * (3) 结构应能够动态扩展和收缩
+ * (4) 实现用于范围扫描的索引迭代器
  */
 #pragma once
 
@@ -46,24 +46,23 @@ namespace bustub {
 struct PrintableBPlusTree;
 
 /**
- * @brief Definition of the Context class.
+ * @brief Context 类的定义
  *
- * Hint: This class is designed to help you keep track of the pages
- * that you're modifying or accessing.
+ * 提示：该类用于帮助你跟踪正在修改或访问的页面
  */
 class Context {
  public:
-  // When you insert into / remove from the B+ tree, store the write guard of header page here.
-  // Remember to drop the header page guard and set it to nullopt when you want to unlock all.
+  // 在对 B+ 树执行插入/删除操作时，将头页面的写保护（write guard）存储在这里。
+  // 当你需要释放所有锁时，记得释放（drop）头页面的 guard，并将其设置为 nullopt。
   std::optional<WritePageGuard> header_page_{std::nullopt};
 
-  // Save the root page id here so that it's easier to know if the current page is the root page.
+  // 在此保存根页面 ID，以便更容易判断当前页面是否为根页面
   page_id_t root_page_id_{INVALID_PAGE_ID};
 
-  // Store the write guards of the pages that you're modifying here.
+  // 在此存储你正在修改的页面的写保护（write guards）
   std::deque<WritePageGuard> write_set_;
 
-  // You may want to use this when getting value, but not necessary.
+  // 在获取值时你可能会用到这个，但不是必须的
   std::deque<ReadPageGuard> read_set_;
 
   auto IsRootPage(page_id_t page_id) -> bool { return page_id == root_page_id_; }
@@ -71,7 +70,7 @@ class Context {
 
 #define BPLUSTREE_TYPE BPlusTree<KeyType, ValueType, KeyComparator, NumTombs>
 
-// Main class providing the API for the Interactive B+ Tree.
+// 提供交互式 B+ 树 API 的主类
 FULL_INDEX_TEMPLATE_ARGUMENTS_DEFN
 class BPlusTree {
   using InternalPage = BPlusTreeInternalPage<KeyType, page_id_t, KeyComparator>;
@@ -82,19 +81,19 @@ class BPlusTree {
                      const KeyComparator &comparator, int leaf_max_size = LEAF_PAGE_SLOT_CNT,
                      int internal_max_size = INTERNAL_PAGE_SLOT_CNT);
 
-  // Returns true if this B+ tree has no keys and values.
+  // 如果该 B+ 树中没有任何键值对，则返回 true
   auto IsEmpty() const -> bool;
 
-  // Insert a key-value pair into this B+ tree.
+  // 向该 B+ 树中插入一个键值对
   auto Insert(const KeyType &key, const ValueType &value) -> bool;
 
-  // Remove a key and its value from this B+ tree.
+  // 从该 B+ 树中删除一个键及其对应的值
   void Remove(const KeyType &key);
 
-  // Return the value associated with a given key
+  // 返回与给定键关联的值
   auto GetValue(const KeyType &key, std::vector<ValueType> *result) -> bool;
 
-  // Return the page id of the root node
+  // 返回根节点的页面 ID
   auto GetRootPageId() -> page_id_t;
 
   // Index iterator
@@ -110,15 +109,21 @@ class BPlusTree {
 
   auto DrawBPlusTree() -> std::string;
 
-  // read data from file and insert one by one
+  // 从文件读取数据并逐条插入
   void InsertFromFile(const std::filesystem::path &file_name);
 
-  // read data from file and remove one by one
+  // 从文件读取数据并逐条删除
   void RemoveFromFile(const std::filesystem::path &file_name);
 
   void BatchOpsFromFile(const std::filesystem::path &file_name);
 
-  // Do not change this type to a BufferPoolManager!
+  auto OptimisticCrabbing(Context &ctx, const KeyType &key,Operation op) -> bool;
+
+  auto PessimisticCrabbing(Context &ctx, const KeyType &key,Operation op)-> bool;
+
+  
+
+  // 不要将此类型更改为 BufferPoolManager！
   std::shared_ptr<TracedBufferPoolManager> bpm_;
 
  private:
