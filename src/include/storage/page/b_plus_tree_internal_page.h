@@ -25,19 +25,18 @@ namespace bustub {
   ((BUSTUB_PAGE_SIZE - INTERNAL_PAGE_HEADER_SIZE) / ((int)(sizeof(KeyType) + sizeof(ValueType))))  // NOLINT
 
 /**
- * Store `n` indexed keys and `n + 1` child pointers (page_id) within internal page.
- * Pointer PAGE_ID(i) points to a subtree in which all keys K satisfy:
- * K(i) <= K < K(i+1).
- * NOTE: Since the number of keys does not equal to number of child pointers,
- * the first key in key_array_ always remains invalid. That is to say, any search / lookup
- * should ignore the first key.
+ * 在内部页中存储 `n` 个索引键和 `n + 1` 个子指针（page_id）。
+ * 指针 PAGE_ID(i) 指向一个子树，该子树中的所有键 K 满足：
+ * K(i) <= K < K(i+1)。
+ * 注意：由于键的数量不等于子指针的数量，key_array_ 中的第一个键始终无效。
+ * 换句话说，任何搜索/查找都应忽略第一个键。
  *
- * Internal page format (keys are stored in increasing order):
+ * 内部页格式（键按升序存储）：
  *  ---------
  * | HEADER |
  *  ---------
  *  ------------------------------------------
- * | KEY(1)(INVALID) | KEY(2) | ... | KEY(n) |
+ * | KEY(1)(无效) | KEY(2) | ... | KEY(n) |
  *  ------------------------------------------
  *  ---------------------------------------------
  * | PAGE_ID(1) | PAGE_ID(2) | ... | PAGE_ID(n) |
@@ -57,18 +56,21 @@ class BPlusTreeInternalPage : public BPlusTreePage {
   void SetKeyAt(int index, const KeyType &key);
 
   /**
-   * @param value The value to search for
-   * @return The index that corresponds to the specified value
+   * @param value 要搜索的值
+   * @return 对应于指定值的索引
    */
   auto ValueIndex(const ValueType &value) const -> int;
 
+  auto KeyIndex(const KeyType &key,const KeyComparator& cmp) const -> int;
+
   auto ValueAt(int index) const -> ValueType;
 
+  void SetValueAt(int index, const ValueType &value);
+
   /**
-   * @brief For test only, return a string representing all keys in
-   * this internal page, formatted as "(key1,key2,key3,...)"
+   * @brief 仅用于测试，返回表示该内部页中所有键的字符串，格式为 "(key1,key2,key3,...)"
    *
-   * @return The string representation of all keys in the current internal page
+   * @return 当前内部页中所有键的字符串表示
    */
   auto ToString() const -> std::string {
     std::string kstr = "(";
@@ -94,7 +96,7 @@ class BPlusTreeInternalPage : public BPlusTreePage {
   // Array members for page data.
   KeyType key_array_[INTERNAL_PAGE_SLOT_CNT];
   ValueType page_id_array_[INTERNAL_PAGE_SLOT_CNT];
-  // (Spring 2025) Feel free to add more fields and helper functions below if needed
+  // （2025 春季）如有需要，可在下方自由添加更多字段和辅助函数
 };
 
 }  // namespace bustub
