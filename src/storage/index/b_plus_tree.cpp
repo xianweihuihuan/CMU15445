@@ -62,20 +62,19 @@ auto BPLUSTREE_TYPE::GetValue(const KeyType &key, std::vector<ValueType> *result
   }
   Context ctx;
   page_id_t root_page_id = INVALID_PAGE_ID;
-  {
-    ReadPageGuard guard = bpm_->ReadPage(header_page_id_);
-    auto header_page = guard.As<BPlusTreeHeaderPage>();
-    root_page_id = header_page->root_page_id_;
-  }
+  ReadPageGuard guard = bpm_->ReadPage(header_page_id_);
+  auto header_page = guard.As<BPlusTreeHeaderPage>();
+  root_page_id = header_page->root_page_id_;
   ReadPageGuard idx_guard = bpm_->ReadPage(root_page_id);
+  guard.Drop();
   auto node = idx_guard.As<BPlusTreePage>();
   ctx.read_set_.emplace_back(std::move(idx_guard));
   while (!node->IsLeafPage()) {
     auto internal_node = reinterpret_cast<const InternalPage *>(node);
     page_id_t next_page_id = internal_node->ValueAt(internal_node->KeyIndex(key, comparator_));
-    idx_guard = bpm_->ReadPage(next_page_id);
-    node = idx_guard.As<BPlusTreePage>();
-    ctx.read_set_.emplace_back(std::move(idx_guard));
+    ReadPageGuard next_guard = bpm_->ReadPage(next_page_id);
+    node = next_guard.As<BPlusTreePage>();
+    ctx.read_set_.emplace_back(std::move(next_guard));
     ctx.read_set_.pop_front();
   }
   auto leaf_node = reinterpret_cast<const LeafPage *>(node);
@@ -112,10 +111,11 @@ auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool 
   // UNIMPLEMENTED("TODO(P2): Add implementation.");
   //   Declaration of context instance. Using the Context is not necessary but advised.
   Context ctx;
-  {
-    if (IsEmpty()) {
-      ctx.header_page_ = bpm_->WritePage(header_page_id_);
-      auto header_page = ctx.header_page_->AsMut<BPlusTreeHeaderPage>();
+  // LOG_DEBUG("插入元素");
+  if (IsEmpty()) {
+    ctx.header_page_ = bpm_->WritePage(header_page_id_);
+    auto header_page = ctx.header_page_->AsMut<BPlusTreeHeaderPage>();
+    if (header_page->root_page_id_ == INVALID_PAGE_ID) {
       auto new_page_id = bpm_->NewPage();
       auto new_page_guard = bpm_->WritePage(new_page_id);
       auto new_page = new_page_guard.AsMut<LeafPage>();
@@ -126,7 +126,9 @@ auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool 
       header_page->root_page_id_ = new_page_id;
       return true;
     }
+    ctx.header_page_ = std::nullopt;
   }
+
   if (!OptimisticCrabbing(ctx, key, Operation::INSERT)) {
     PessimisticCrabbing(ctx, key, Operation::INSERT);
   }
@@ -149,7 +151,7 @@ auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool 
   leaf_node->SetValueAt(idx, value);
   leaf_node->ShiftTombstonesForInsert(idx);
   leaf_node->ChangeSizeBy(1);
-  if(leaf_node->GetSize() <= leaf_max_size_){
+  if (leaf_node->GetSize() < leaf_max_size_) {
     return true;
   }
   auto new_page_id = bpm_->NewPage();
@@ -175,6 +177,7 @@ auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool 
   KeyType split_key = new_page_node->KeyAt(0);
   page_id_t left_page_id = ctx.write_set_.back().GetPageId();
   page_id_t right_page_id = new_page_id;
+  auto child_guard = std::move(ctx.write_set_.back());
   ctx.write_set_.pop_back();
   while (true) {
     if (ctx.write_set_.empty()) {
@@ -191,6 +194,7 @@ auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool 
       new_root_page->SetValueAt(1, right_page_id);
       new_root_page->SetSize(2);
       header_page->root_page_id_ = new_root_id;
+      child_guard.Drop();
       return true;
     }
     auto parent_page_guard = std::move(ctx.write_set_.back());
@@ -208,7 +212,7 @@ auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool 
     parent_page->SetValueAt(target_idx, right_page_id);
     parent_page->ChangeSizeBy(1);
 
-    if (parent_page->GetSize() <= internal_max_size_) {
+    if (parent_page->GetSize() < internal_max_size_) {
       return true;
     }
     auto new_parent_page_id = bpm_->NewPage();
@@ -217,7 +221,7 @@ auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool 
     new_parent_page->Init(internal_max_size_);
 
     int mid = parent_page->GetSize() / 2;
-    KeyType push_up_key = parent_page->KeyAt(mid);  // 这个 Key 会被踢上去
+    KeyType push_up_key = parent_page->KeyAt(mid);
     new_parent_page->SetValueAt(0, parent_page->ValueAt(mid));
 
     int next_idx = 1;
@@ -228,12 +232,11 @@ auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool 
     }
 
     new_parent_page->SetSize(next_idx);
-    parent_page->SetSize(mid);  // 砍掉 mid 及其之后的内容
-
-    // 准备进入下一轮循环，向上汇报
+    parent_page->SetSize(mid);
     split_key = push_up_key;
-    left_page_id = parent_page_guard.GetPageId();  // 注意：parent_page_guard 还在作用域内，可以直接拿 ID
+    left_page_id = parent_page_guard.GetPageId();
     right_page_id = new_parent_page_id;
+    child_guard = std::move(parent_page_guard);
   }
   return false;
 }
@@ -242,19 +245,24 @@ auto BPLUSTREE_TYPE::Insert(const KeyType &key, const ValueType &value) -> bool 
  * REMOVE
  *****************************************************************************/
 /**
- * @brief Delete key & value pair associated with input key
- * If current tree is empty, return immediately.
- * If not, User needs to first find the right leaf page as deletion target, then
- * delete entry from leaf page. Remember to deal with redistribute or merge if
- * necessary.
+ * @brief 删除与输入 key 关联的键值对
  *
- * @param key input key
+ * 如果当前 B+ 树为空，则直接返回。
+ * 否则，需要先找到包含该 key 的叶子节点作为删除目标，
+ * 然后从该叶子节点中删除对应的条目。
+ * 如果删除后不满足节点大小约束，需要进行重新分配（redistribute）
+ * 或合并（merge）操作。
+ *
+ * @param key 输入的 key
  */
 FULL_INDEX_TEMPLATE_ARGUMENTS
 void BPLUSTREE_TYPE::Remove(const KeyType &key) {
   // Declaration of context instance.
+  //LOG_DEBUG("删除");
   Context ctx;
-  UNIMPLEMENTED("TODO(P2): Add implementation.");
+  WritePageGuard header_guard = bpm_->WritePage(header_page_id_);
+  ctx.header_page_ = std::move()
+  ctx.root_page_id_ = ctx.
 }
 
 /*****************************************************************************
@@ -268,23 +276,76 @@ void BPLUSTREE_TYPE::Remove(const KeyType &key) {
  * @return : 索引迭代器
  */
 FULL_INDEX_TEMPLATE_ARGUMENTS
-auto BPLUSTREE_TYPE::Begin() -> INDEXITERATOR_TYPE { UNIMPLEMENTED("TODO(P2): Add implementation."); }
+auto BPLUSTREE_TYPE::Begin() -> INDEXITERATOR_TYPE {
+  // UNIMPLEMENTED("TODO(P2): Add implementation.");
+  auto header_page_guard = bpm_->ReadPage(header_page_id_);
+  auto header_page = header_page_guard.As<BPlusTreeHeaderPage>();
+  auto cur_page_id = header_page->root_page_id_;
+  if (cur_page_id == INVALID_PAGE_ID) {
+    return End();
+  }
+  auto cur_page_guard = bpm_->ReadPage(cur_page_id);
+  header_page_guard.Drop();
+  auto cur_page = cur_page_guard.As<BPlusTreePage>();
+  while (!cur_page->IsLeafPage()) {
+    auto internal_page = cur_page_guard.As<InternalPage>();
+    cur_page_id = internal_page->ValueAt(0);
+    auto next_guard = bpm_->ReadPage(cur_page_id);
+    cur_page_guard = std::move(next_guard);
+    cur_page = cur_page_guard.As<BPlusTreePage>();
+  }
+  auto leaf_page = cur_page_guard.As<LeafPage>();
+  bool is_tombstone = (leaf_page->GetSize() > 0 && leaf_page->IsInTombstones(0));
+  INDEXITERATOR_TYPE tmp(bpm_, cur_page_id, 0, std::move(cur_page_guard));
+  if (is_tombstone) {
+    ++tmp;
+  }
+  return tmp;
+}
 
 /**
- * @brief Input parameter is low key, find the leaf page that contains the input key
- * first, then construct index iterator
- * @return : index iterator
+ * @brief 输入参数为下界 key（low key）。首先找到包含该 key 的叶子节点，
+ * 然后构造一个索引迭代器。
+ *
+ * @return : 索引迭代器
  */
 FULL_INDEX_TEMPLATE_ARGUMENTS
-auto BPLUSTREE_TYPE::Begin(const KeyType &key) -> INDEXITERATOR_TYPE { UNIMPLEMENTED("TODO(P2): Add implementation."); }
+auto BPLUSTREE_TYPE::Begin(const KeyType &key)
+    -> INDEXITERATOR_TYPE {  // UNIMPLEMENTED("TODO(P2): Add implementation.");
+  auto header_page_guard = bpm_->ReadPage(header_page_id_);
+  auto header_page = header_page_guard.As<BPlusTreeHeaderPage>();
+  auto cur_page_id = header_page->root_page_id_;
+  if (cur_page_id == INVALID_PAGE_ID) {
+    return End();
+  }
+  auto cur_page_guard = bpm_->ReadPage(cur_page_id);
+  header_page_guard.Drop();
+  auto cur_page = cur_page_guard.As<BPlusTreePage>();
+  while (!cur_page->IsLeafPage()) {
+    auto internal_page = cur_page_guard.As<InternalPage>();
+    auto idx = internal_page->KeyIndex(key, comparator_);
+    cur_page_id = internal_page->ValueAt(idx);
+    auto next_guard = bpm_->ReadPage(cur_page_id);
+    cur_page_guard = std::move(next_guard);
+    cur_page = cur_page_guard.As<BPlusTreePage>();
+  }
+  auto leaf_page = cur_page_guard.As<LeafPage>();
+  auto idx = leaf_page->KeyIndex(key, comparator_);
+  bool is_tombstone = (leaf_page->GetSize() > 0 && leaf_page->IsInTombstones(idx));
+  INDEXITERATOR_TYPE tmp(bpm_, cur_page_id, idx, std::move(cur_page_guard));
+  if (is_tombstone) {
+    ++tmp;
+  }
+  return tmp;
+}
 
 /**
- * @brief Input parameter is void, construct an index iterator representing the end
- * of the key/value pair in the leaf node
- * @return : index iterator
+ * @brief 输入参数为空，构造一个表示叶子节点中键值对“末尾位置”的索引迭代器
+ *
+ * @return : 索引迭代器
  */
 FULL_INDEX_TEMPLATE_ARGUMENTS
-auto BPLUSTREE_TYPE::End() -> INDEXITERATOR_TYPE { UNIMPLEMENTED("TODO(P2): Add implementation."); }
+auto BPLUSTREE_TYPE::End() -> INDEXITERATOR_TYPE { return INDEXITERATOR_TYPE(INVALID_PAGE_ID, 0); }
 
 /**
  * @return Page id of the root of this tree
@@ -301,29 +362,38 @@ auto BPLUSTREE_TYPE::GetRootPageId() -> page_id_t {
 
 FULL_INDEX_TEMPLATE_ARGUMENTS
 auto BPLUSTREE_TYPE::OptimisticCrabbing(Context &ctx, const KeyType &key, Operation op) -> bool {
-  // auto header_page_guard = bpm_->ReadPage(header_page_id_);
+  // LOG_DEBUG("乐观");
   auto header_page_guard = bpm_->ReadPage(header_page_id_);
   auto header_page = header_page_guard.As<BPlusTreeHeaderPage>();
   auto cur_page_id = header_page->root_page_id_;
-  header_page_guard.Drop();
+  if (cur_page_id == INVALID_PAGE_ID) {
+    return false;
+  }
+  // LOG_DEBUG("获取根节点");
   ReadPageGuard parent_guard = bpm_->ReadPage(cur_page_id);
+  header_page_guard.Drop();
   auto parent_page = parent_guard.As<BPlusTreePage>();
   ctx.read_set_.emplace_back(std::move(parent_guard));
   if (parent_page->IsLeafPage()) {
+    // LOG_DEBUG("根节点是叶子");
     ctx.read_set_.clear();
     return false;
   }
+  // LOG_DEBUG("根节点不是叶子");
   while (true) {
+    // LOG_DEBUG("循环");
     auto internal_page = reinterpret_cast<const InternalPage *>(parent_page);
     auto idx = internal_page->KeyIndex(key, comparator_);
     auto child_page_id = internal_page->ValueAt(idx);
     auto child_page_guard = bpm_->ReadPage(child_page_id);
     auto child_page = child_page_guard.template As<BPlusTreePage>();
     if (child_page->IsLeafPage()) {
+      // LOG_DEBUG("孩子是叶子结点");
       child_page_guard.Drop();
       auto leaf_write_guard = bpm_->WritePage(child_page_id);
+      // LOG_DEBUG("获取孩子写锁");
       auto leaf_page = leaf_write_guard.template As<LeafPage>();
-      if (leaf_page->IsSafe(op)) {
+      if (IsNodeSafe(leaf_page, op)) {
         ctx.write_set_.emplace_back(std::move(leaf_write_guard));
         ctx.read_set_.clear();
         return true;
@@ -334,22 +404,25 @@ auto BPLUSTREE_TYPE::OptimisticCrabbing(Context &ctx, const KeyType &key, Operat
     }
     ctx.read_set_.emplace_back(std::move(child_page_guard));
     ctx.read_set_.pop_front();
-    parent_page = child_page;
+    parent_page = ctx.read_set_.back().template As<BPlusTreePage>();
   }
   return false;
 }
 
 FULL_INDEX_TEMPLATE_ARGUMENTS
 auto BPLUSTREE_TYPE::PessimisticCrabbing(Context &ctx, const KeyType &key, Operation op) -> bool {
-  // ctx.header_page_ = bpm_->WritePage(header_page_id_);
+  // LOG_DEBUG("悲观");
   if (!ctx.header_page_.has_value()) {
     ctx.header_page_ = bpm_->WritePage(header_page_id_);
   }
   auto header_page = ctx.header_page_->template AsMut<BPlusTreeHeaderPage>();
   auto cur_page_id = header_page->root_page_id_;
+  if (cur_page_id == INVALID_PAGE_ID) {
+    return false;
+  }
   auto cur_page_guard = bpm_->WritePage(cur_page_id);
   auto cur_page = cur_page_guard.AsMut<BPlusTreePage>();
-  if (cur_page->IsSafe(op)) {
+  if (IsNodeSafe(cur_page, op) && !cur_page->IsLeafPage()) {
     ctx.header_page_ = std::nullopt;
   }
   ctx.write_set_.emplace_back(std::move(cur_page_guard));
@@ -361,7 +434,7 @@ auto BPLUSTREE_TYPE::PessimisticCrabbing(Context &ctx, const KeyType &key, Opera
     auto child_page_guard = bpm_->WritePage(child_page_id);
     auto child_page = child_page_guard.template AsMut<BPlusTreePage>();
 
-    if (child_page->IsSafe(op)) {
+    if (IsNodeSafe(child_page, op)) {
       ctx.write_set_.clear();
       ctx.header_page_ = std::nullopt;
     }
@@ -369,6 +442,215 @@ auto BPLUSTREE_TYPE::PessimisticCrabbing(Context &ctx, const KeyType &key, Opera
     cur_page = child_page;
   }
   return true;
+}
+
+FULL_INDEX_TEMPLATE_ARGUMENTS
+auto BPLUSTREE_TYPE::IsNodeSafe(const BPlusTreePage *node, Operation op) const -> bool {
+  if (op == Operation::INSERT) {
+    return node->GetSize() < node->GetMaxSize() - 1;
+  } else if (op == Operation::DELETE) {
+    if (!node->IsLeafPage()) {
+      return node->GetSize() > node->GetMinSize();
+    } else {
+      auto leaf_node = reinterpret_cast<const LeafPage *>(node);
+      return leaf_node->IsSafe(op);
+    }
+  }
+  return true;
+}
+
+FULL_INDEX_TEMPLATE_ARGUMENTS
+void BPLUSTREE_TYPE::HandleUnderflow(Context &ctx) {
+  auto cur_page_guard = std::move(ctx.write_set_.back());
+  ctx.write_set_.pop_back();
+  auto cur_page = cur_page_guard.AsMut<BPlusTreePage>();
+  auto cur_page_id = cur_page_guard.GetPageId();
+  auto &parent_page_guard = ctx.write_set_.back();
+  auto parent_page = parent_page_guard.AsMut<InternalPage>();
+  auto idx = parent_page->ValueIndex(cur_page_id);
+  int brother_page_idx = (idx > 0) ? idx - 1 : idx + 1;
+  auto brother_page_id = parent_page->ValueAt(brother_page_idx);
+  WritePageGuard brother_page_guard;
+  if (idx > 0) {
+    cur_page_guard.Drop();
+    brother_page_guard = bpm_->WritePage(brother_page_id);
+    cur_page_guard = bpm_->WritePage(cur_page_id);
+    cur_page = cur_page_guard.AsMut<BPlusTreePage>();
+  } else {
+    brother_page_guard = bpm_->WritePage(brother_page_id);
+  }
+  auto brother_page = brother_page_guard.template AsMut<BPlusTreePage>();
+  if (brother_page->IsLeafPage()) {
+    auto leaf_page = brother_page_guard.template AsMut<LeafPage>();
+    leaf_page->ApplyTombstones();
+  }
+  int total_size = brother_page->GetSize() + cur_page->GetSize();
+  if (total_size >= cur_page->GetMaxSize()) {
+    int csize = total_size / 2;
+    int move_size = brother_page->GetSize() - csize;
+    if (cur_page->IsLeafPage()) {
+      auto cur_leaf_page = cur_page_guard.template AsMut<LeafPage>();
+      auto bro_leaf_page = brother_page_guard.template AsMut<LeafPage>();
+      if (idx == 0) {
+        int cur_size = cur_leaf_page->GetSize();
+        for (int i = 0; i < move_size; ++i) {
+          cur_leaf_page->SetKeyAt(cur_size + i, bro_leaf_page->KeyAt(i));
+          cur_leaf_page->SetValueAt(cur_size + i, bro_leaf_page->ValueAt(i));
+        }
+        for (int i = 0; i < csize; ++i) {
+          bro_leaf_page->SetKeyAt(i, bro_leaf_page->KeyAt(i + move_size));
+          bro_leaf_page->SetValueAt(i, bro_leaf_page->ValueAt(i + move_size));
+        }
+        parent_page->SetKeyAt(brother_page_idx, bro_leaf_page->KeyAt(0));
+      } else {
+        for (int i = cur_leaf_page->GetSize() - 1; i >= 0; --i) {
+          cur_leaf_page->SetKeyAt(i + move_size, cur_leaf_page->KeyAt(i));
+          cur_leaf_page->SetValueAt(i + move_size, cur_leaf_page->ValueAt(i));
+        }
+        for (int i = 0; i < move_size; ++i) {
+          cur_leaf_page->SetKeyAt(i, bro_leaf_page->KeyAt(csize + i));
+          cur_leaf_page->SetValueAt(i, bro_leaf_page->ValueAt(csize + i));
+        }
+        parent_page->SetKeyAt(idx, cur_leaf_page->KeyAt(0));
+      }
+      cur_leaf_page->ChangeSizeBy(move_size);
+      bro_leaf_page->SetSize(csize);
+    } else {
+      auto cur_inter_page = cur_page_guard.template AsMut<InternalPage>();
+      auto bro_inter_page = brother_page_guard.template AsMut<InternalPage>();
+      if (idx == 0) {
+        int cur_size = cur_inter_page->GetSize();
+        for (int i = 0; i < move_size; ++i) {
+          if (i != 0) {
+            cur_inter_page->SetKeyAt(cur_size + i, bro_inter_page->KeyAt(i));
+          }
+          cur_inter_page->SetValueAt(cur_size + i, bro_inter_page->ValueAt(i));
+        }
+        cur_inter_page->SetKeyAt(cur_size, parent_page->KeyAt(brother_page_idx));
+        parent_page->SetKeyAt(brother_page_idx, bro_inter_page->KeyAt(move_size));
+        for (int i = 0; i < csize; ++i) {
+          if (i != 0) {
+            bro_inter_page->SetKeyAt(i, bro_inter_page->KeyAt(move_size + i));
+          }
+          bro_inter_page->SetValueAt(i, bro_inter_page->ValueAt(move_size + i));
+        }
+      } else {
+        for (int i = cur_inter_page->GetSize() - 1; i >= 0; --i) {
+          if (i != 0) {
+            cur_inter_page->SetKeyAt(i + move_size, cur_inter_page->KeyAt(i));
+          }
+          cur_inter_page->SetValueAt(i + move_size, cur_inter_page->ValueAt(i));
+        }
+        cur_inter_page->SetKeyAt(move_size, parent_page->KeyAt(idx));
+        parent_page->SetKeyAt(idx, bro_inter_page->KeyAt(csize));
+        for (int i = 0; i < move_size; ++i) {
+          if (i != 0) {
+            cur_inter_page->SetKeyAt(i, bro_inter_page->KeyAt(csize + i));
+          }
+          cur_inter_page->SetValueAt(i, bro_inter_page->ValueAt(csize + i));
+        }
+      }
+      cur_inter_page->ChangeSizeBy(move_size);
+      bro_inter_page->SetSize(csize);
+    }
+  } else {
+    auto delete_page_id = INVALID_PAGE_ID;
+    if (cur_page->IsLeafPage()) {
+      auto cur_leaf_page = cur_page_guard.template AsMut<LeafPage>();
+      auto bro_leaf_page = brother_page_guard.template AsMut<LeafPage>();
+      if (idx == 0) {
+        int size = cur_leaf_page->GetSize();
+        for (int i = 0; i < bro_leaf_page->GetSize(); i++) {
+          cur_leaf_page->SetKeyAt(size + i, bro_leaf_page->KeyAt(i));
+          cur_leaf_page->SetValueAt(size + i, bro_leaf_page->ValueAt(i));
+        }
+        cur_leaf_page->ChangeSizeBy(bro_leaf_page->GetSize());
+        for (int i = brother_page_idx; i < parent_page->GetSize() - 1; ++i) {
+          parent_page->SetKeyAt(i, parent_page->KeyAt(i + 1));
+          parent_page->SetValueAt(i, parent_page->ValueAt(i + 1));
+        }
+        parent_page->SetSize(parent_page->GetSize() - 1);
+        delete_page_id = brother_page_id;
+        cur_leaf_page->SetNextPageId(bro_leaf_page->GetNextPageId());
+      } else {
+        int size = bro_leaf_page->GetSize();
+        for (int i = 0; i < cur_leaf_page->GetSize(); i++) {
+          bro_leaf_page->SetKeyAt(size + i, cur_leaf_page->KeyAt(i));
+          bro_leaf_page->SetValueAt(size + i, cur_leaf_page->ValueAt(i));
+        }
+        bro_leaf_page->ChangeSizeBy(cur_leaf_page->GetSize());
+        for (int i = idx; i < parent_page->GetSize() - 1; ++i) {
+          parent_page->SetKeyAt(i, parent_page->KeyAt(i + 1));
+          parent_page->SetValueAt(i, parent_page->ValueAt(i + 1));
+        }
+        parent_page->SetSize(parent_page->GetSize() - 1);
+        delete_page_id = cur_page_id;
+        bro_leaf_page->SetNextPageId(cur_leaf_page->GetNextPageId());
+      }
+    } else {
+      auto cur_inter_page = cur_page_guard.template AsMut<InternalPage>();
+      auto bro_inter_page = brother_page_guard.template AsMut<InternalPage>();
+      if (idx == 0) {
+        auto size = cur_inter_page->GetSize();
+        cur_inter_page->SetKeyAt(size, parent_page->KeyAt(brother_page_idx));
+        for (int i = 0; i < bro_inter_page->GetSize(); ++i) {
+          if (i != 0) {
+            cur_inter_page->SetKeyAt(size + i, bro_inter_page->KeyAt(i));
+          }
+          cur_inter_page->SetValueAt(size + i, bro_inter_page->ValueAt(i));
+        }
+        cur_inter_page->ChangeSizeBy(bro_inter_page->GetSize());
+        for (int i = brother_page_idx; i < parent_page->GetSize() - 1; ++i) {
+          parent_page->SetKeyAt(i, parent_page->KeyAt(i + 1));
+          parent_page->SetValueAt(i, parent_page->ValueAt(i + 1));
+        }
+        parent_page->SetSize(parent_page->GetSize() - 1);
+        delete_page_id = brother_page_id;
+      } else {
+        auto size = bro_inter_page->GetSize();
+        bro_inter_page->SetKeyAt(size, parent_page->KeyAt(idx));
+        for (int i = 0; i < cur_inter_page->GetSize(); ++i) {
+          if (i != 0) {
+            bro_inter_page->SetKeyAt(size + i, cur_inter_page->KeyAt(i));
+          }
+          bro_inter_page->SetValueAt(size + i, cur_inter_page->ValueAt(i));
+        }
+        bro_inter_page->ChangeSizeBy(cur_inter_page->GetSize());
+        for (int i = idx; i < parent_page->GetSize() - 1; ++i) {
+          parent_page->SetKeyAt(i, parent_page->KeyAt(i + 1));
+          parent_page->SetValueAt(i, parent_page->ValueAt(i + 1));
+        }
+        parent_page->SetSize(parent_page->GetSize() - 1);
+        delete_page_id = cur_page_id;
+      }
+    }
+    if (delete_page_id == cur_page_id) {
+      cur_page_guard.Drop();
+    } else {
+      brother_page_guard.Drop();
+    }
+    bpm_->DeletePage(delete_page_id);
+    bool is_root = false;
+    if (ctx.header_page_.has_value()) {
+      is_root = (parent_page_guard.GetPageId() == ctx.header_page_->As<BPlusTreeHeaderPage>()->root_page_id_);
+    }
+    if (is_root) {
+      if (parent_page->GetSize() == 1) {
+        if (!ctx.header_page_.has_value()) {
+          ctx.header_page_ = bpm_->WritePage(header_page_id_);
+        }
+        auto header_page = ctx.header_page_->AsMut<BPlusTreeHeaderPage>();
+        header_page->root_page_id_ = parent_page->ValueAt(0);
+        auto old_root_id = parent_page_guard.GetPageId();
+        parent_page_guard.Drop();
+        bpm_->DeletePage(old_root_id);
+      }
+    } else {
+      if (parent_page->GetSize() < parent_page->GetMinSize()) {
+        HandleUnderflow(ctx);
+      }
+    }
+  }
 }
 
 template class BPlusTree<GenericKey<4>, RID, GenericComparator<4>>;

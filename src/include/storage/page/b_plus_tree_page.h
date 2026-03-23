@@ -63,7 +63,6 @@ class BPlusTreePage {
   void SetMaxSize(int max_size);
   auto GetMinSize() const -> int;
 
-  auto IsSafe(Operation op) const -> bool;
   /*
    * TODO(P2)：如果你打算使用这些字段，请移除 __attribute__((__unused__))。
    */

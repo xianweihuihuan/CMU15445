@@ -86,7 +86,14 @@ class BPlusTreeLeafPage : public BPlusTreePage {
 
   void AddTombstone(int index);
 
+  auto GetTombstonesCount()const -> int;
+
   void ClearInvalidTombstones();
+
+  auto IsSafe(Operation op) const -> bool;
+
+  void ApplyTombstones();
+
   /**
    * @brief 仅用于测试，返回表示该叶子页中所有键的字符串，格式为 "(tombkey1, tombkey2, ...|key1,key2,key3,...)"
    *

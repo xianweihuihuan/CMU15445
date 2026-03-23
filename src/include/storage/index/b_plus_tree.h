@@ -117,11 +117,15 @@ class BPlusTree {
 
   void BatchOpsFromFile(const std::filesystem::path &file_name);
 
-  auto OptimisticCrabbing(Context &ctx, const KeyType &key,Operation op) -> bool;
+  auto OptimisticCrabbing(Context &ctx, const KeyType &key, Operation op) -> bool;
 
-  auto PessimisticCrabbing(Context &ctx, const KeyType &key,Operation op)-> bool;
+  auto PessimisticCrabbing(Context &ctx, const KeyType &key, Operation op) -> bool;
 
-  
+  auto IsNodeSafe(const BPlusTreePage *node, Operation op) const -> bool;
+
+  void HandleUnderflow(Context &ctx);
+
+  void SimpleMerge(Context &ctx);
 
   // 不要将此类型更改为 BufferPoolManager！
   std::shared_ptr<TracedBufferPoolManager> bpm_;

@@ -63,13 +63,4 @@ auto BPlusTreePage::GetMinSize() const -> int {  // UNIMPLEMENTED("TODO(P2): Add
   return (max_size_ + 1) / 2;
 }
 
-auto BPlusTreePage::IsSafe(Operation op) const -> bool{
-  if(op == Operation::INSERT){
-    return GetSize() < GetMaxSize();
-  } else if (op == Operation::DELETE) {
-    return GetSize() > GetMinSize();
-  }
-  return true;
-}
-
 }  // namespace bustub

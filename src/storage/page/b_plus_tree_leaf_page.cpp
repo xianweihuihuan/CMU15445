@@ -147,6 +147,40 @@ void B_PLUS_TREE_LEAF_PAGE_TYPE::ClearInvalidTombstones() {
 FULL_INDEX_TEMPLATE_ARGUMENTS
 void B_PLUS_TREE_LEAF_PAGE_TYPE::AddTombstone(int index) { tombstones_[num_tombstones_++] = index; }
 
+FULL_INDEX_TEMPLATE_ARGUMENTS
+auto B_PLUS_TREE_LEAF_PAGE_TYPE::IsSafe(Operation op) const -> bool {
+  if (op == Operation::INSERT) {
+    return GetSize() < GetMaxSize() - 1;
+  } else if (op == Operation::DELETE) {
+    if (static_cast<long int>(num_tombstones_) < NumTombs) {
+      return true;
+    } else {
+      int future_size = GetSize() - num_tombstones_ - 1;
+      return future_size >= GetMinSize();
+    }
+  }
+  return true;
+}
+
+FULL_INDEX_TEMPLATE_ARGUMENTS
+void B_PLUS_TREE_LEAF_PAGE_TYPE::ApplyTombstones() {
+  int sidx = 0;
+  int fidx = 0;
+  int cur_size = GetSize();
+  for (; fidx < cur_size; ++fidx) {
+    if (!IsInTombstones(fidx)) {
+      key_array_[sidx] = key_array_[fidx];
+      rid_array_[sidx] = rid_array_[fidx];
+      ++sidx;
+    }
+  }
+  num_tombstones_ = 0;
+  SetSize(sidx);
+}
+
+FULL_INDEX_TEMPLATE_ARGUMENTS
+auto B_PLUS_TREE_LEAF_PAGE_TYPE::GetTombstonesCount() const -> int { return num_tombstones_; }
+
 template class BPlusTreeLeafPage<GenericKey<4>, RID, GenericComparator<4>>;
 
 template class BPlusTreeLeafPage<GenericKey<8>, RID, GenericComparator<8>>;
